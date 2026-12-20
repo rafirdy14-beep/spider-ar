@@ -204,7 +204,7 @@
     // If a model is present it stands on the web instead of the photo cut-outs.
     // ?model=file.glb picks another file, ?size=0.6 its width in code widths, ?rot=deg turns it.
     var Q = new URLSearchParams(location.search);
-    var model = null, mixer = null, MODEL_SIZE = +(Q.get('size') || 0.6), MODEL_ROT = +(Q.get('rot') || 0);
+    var model = null, mixer = null, MODEL_SIZE = +(Q.get('size') || 0.85), MODEL_ROT = +(Q.get('rot') || 0);
     if (window.__AR.GLTFLoader) {
       try {
         var gltf = await new Promise(function (res, rej) {
@@ -212,7 +212,12 @@
         });
         model = new THREE.Group();
         var m3 = gltf.scene;
-        m3.rotation.x = Math.PI / 2;                  // glTF is Y-up; the code's "up" is +Z
+        // Lay the model on the code: its thinnest axis becomes "up" out of the code (+Z).
+        // A model made from a top-down photo is already flat in X/Y; a standing one (glTF Y-up) is turned.
+        var b0 = new THREE.Box3().setFromObject(m3), s0 = new THREE.Vector3(); b0.getSize(s0);
+        var UP = Q.get('up') || (s0.z <= s0.y ? 'z' : 'y');
+        if (UP === 'y') m3.rotation.x = Math.PI / 2;
+        if (UP === '-z') m3.rotation.y = Math.PI;
         model.add(m3);
         model.updateMatrixWorld(true);
         var box = new THREE.Box3().setFromObject(m3), size = new THREE.Vector3(), ctr = new THREE.Vector3();
