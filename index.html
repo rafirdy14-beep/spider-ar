@@ -9,7 +9,7 @@
   html,body{margin:0;height:100%;background:#0d0b0a;color:#f2ece6;
     font:16px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
   #ar{position:fixed;inset:0}
-  #ar canvas,#ar video{position:absolute;inset:0;width:100%!important;height:100%!important;object-fit:cover}
+  /* MindAR sizes and offsets the video and canvas itself (cover crop); overriding them misaligns the overlay */
   .panel{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
     gap:16px;padding:26px;text-align:center;overflow-y:auto;
     background:radial-gradient(120% 90% at 50% 0%,#241c17,#0d0b0a 70%);z-index:10}
@@ -175,9 +175,13 @@
     anchor.group.add(bg, web, shadow, legs, body);
     var layers = [bg, web, legs, body];
 
-    var found = false, t0 = 0;
-    anchor.onTargetFound = function () { found = true; t0 = performance.now(); hudtext.textContent = 'Hold steady'; };
-    anchor.onTargetLost = function () { found = false; hudtext.textContent = 'Looking for the code…'; };
+    var found = false, t0 = 0, lostAt = -1e9;
+    anchor.onTargetFound = function () {
+      found = true;
+      // a short tracking dropout keeps the reveal where it was instead of replaying it from flat
+      if (performance.now() - lostAt > 1500) { t0 = performance.now(); hudtext.textContent = 'Hold steady'; }
+    };
+    anchor.onTargetLost = function () { found = false; lostAt = performance.now(); hudtext.textContent = 'Looking for the code…'; };
 
     await mindar.start();
     intro.classList.add('hide');
