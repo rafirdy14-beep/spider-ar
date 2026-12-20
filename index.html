@@ -148,32 +148,49 @@
       });
     }
     hudtext.textContent = 'Loading layers…';
-    var tex = await Promise.all([load('./L_bg.jpg'), load('./L_web.png'),
-                                 load('./L_legs.png'), load('./L_body.png')]);
+    function loadImg(u) {
+      return new Promise(function (res, rej) { var im = new Image(); im.onload = function () { res(im); }; im.onerror = rej; im.src = u; });
+    }
+    var got = await Promise.all([load('./L_bg.jpg'), load('./L_web.png'), load('./L_shadow.png'),
+                                 load('./L_spider.png'), loadImg('./L_depth.png')]);
     var anchor = mindar.addAnchor(0);
 
-    // four slices of the photograph at different depths. depthTest off + explicit
-    // renderOrder means they always composite back-to-front, whatever the angle.
-    function layer(t, order, z) {
+    // flat plates behind the spider. depthTest off + renderOrder: always back-to-front.
+    function plate(t, order) {
       var m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
         new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0,
                                       depthTest: false, depthWrite: false }));
-      m.renderOrder = order; m.userData.z = z; m.position.z = 0;
+      m.renderOrder = order;
       return m;
     }
-    var bg   = layer(tex[0], 1, 0.000);
-    var web  = layer(tex[1], 2, 0.030);
-    var legs = layer(tex[2], 4, 0.075);
-    var body = layer(tex[3], 5, 0.120);
+    var bg = plate(got[0], 1);       // web photo with the spider painted out (reads as its shadow)
+    var web = plate(got[1], 2);      // bright filaments, slightly in front of the background
+    var shadow = plate(got[2], 3);   // soft spider-shaped contact shadow cast onto the web
 
-    // contact shadow between web and legs, so the spider reads as lifted off the web
-    var shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.55),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0,
-                                    depthTest: false, depthWrite: false }));
-    shadow.renderOrder = 3; shadow.position.set(0.015, -0.015, 0.045);
+    // the spider itself is a real 3D surface: a finely divided plane pushed up by a depth map
+    // (domed body, legs arching from the body down to tips resting on the web)
+    var dimg = got[4], dc = document.createElement('canvas');
+    dc.width = dimg.width; dc.height = dimg.height;
+    var dctx = dc.getContext('2d'); dctx.drawImage(dimg, 0, 0);
+    var dpx = dctx.getImageData(0, 0, dc.width, dc.height).data;
+    function depthAt(u, v) {                       // bilinear sample, 0..1
+      var x = u * (dc.width - 1), y = (1 - v) * (dc.height - 1);
+      var x0 = Math.floor(x), y0 = Math.floor(y), x1 = Math.min(x0 + 1, dc.width - 1), y1 = Math.min(y0 + 1, dc.height - 1);
+      var fx = x - x0, fy = y - y0, W = dc.width;
+      function g(xx, yy) { return dpx[(yy * W + xx) * 4] / 255; }
+      return (g(x0, y0) * (1 - fx) + g(x1, y0) * fx) * (1 - fy) + (g(x0, y1) * (1 - fx) + g(x1, y1) * fx) * fy;
+    }
+    var WEB_Z = 0.03, SPIDER_H = 0.17;             // in units of the code's width
+    var sg = new THREE.PlaneGeometry(1, 1, 160, 160);
+    var pos = sg.attributes.position, uv = sg.attributes.uv;
+    for (var vi = 0; vi < pos.count; vi++) pos.setZ(vi, WEB_Z + 0.005 + depthAt(uv.getX(vi), uv.getY(vi)) * SPIDER_H);
+    pos.needsUpdate = true;
+    var spider = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ map: got[3], transparent: true, opacity: 0,
+                                    alphaTest: 0.35, depthTest: true, depthWrite: true }));
+    spider.renderOrder = 4;
 
-    anchor.group.add(bg, web, shadow, legs, body);
-    var layers = [bg, web, legs, body];
+    anchor.group.add(bg, web, shadow, spider);
+    var plates = [bg, web, spider];
 
     var found = false, t0 = 0, lostAt = -1e9;
     anchor.onTargetFound = function () {
@@ -195,19 +212,13 @@
         var sep = d * d * (3 - 2 * d);
         var breath = Math.sin(age * 1.4) * 0.008 * sep;
 
-        for (var i = 0; i < layers.length; i++) {
-          var L = layers[i];
-          L.material.opacity = fade;
-          var z = L.userData.z * sep + (i >= 2 ? breath : 0);
-          L.position.z = z;
-          var sc = 1 + z * 0.20;                      // nearer slices read larger: that is the parallax
-          L.scale.set(sc, sc, 1);
-        }
-        legs.rotation.z = Math.sin(age * 0.7) * 0.008 * sep;
-        body.rotation.z = legs.rotation.z;
-        shadow.material.opacity = 0.34 * sep;
-        var ss = 1 - sep * 0.10;
-        shadow.scale.set(ss, ss, 1);
+        for (var i = 0; i < plates.length; i++) plates[i].material.opacity = fade;
+        web.position.z = WEB_Z * sep;
+        spider.scale.z = Math.max(sep, 0.001);                      // flat at first, then rises into full relief
+        spider.position.z = breath;
+        spider.rotation.z = Math.sin(age * 0.7) * 0.006 * sep;
+        shadow.position.set(0.018 * sep, -0.022 * sep, WEB_Z * sep + 0.001);
+        shadow.material.opacity = 0.55 * sep;
 
         if (age > 1.8 && hudtext.textContent === 'Hold steady') hudtext.textContent = 'Move around it';
       }
