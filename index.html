@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Spider AR</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:#0d0b0a;color:#f2ece6;
+    font:16px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+  #ar{position:fixed;inset:0}
+  #ar canvas,#ar video{position:absolute;inset:0;width:100%!important;height:100%!important;object-fit:cover}
+  .panel{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:16px;padding:26px;text-align:center;overflow-y:auto;
+    background:radial-gradient(120% 90% at 50% 0%,#241c17,#0d0b0a 70%);z-index:10}
+  .panel.hide{display:none}
+  h1{font-size:22px;font-weight:600;margin:0}
+  p{margin:0;max-width:21rem;color:#b9aea4;font-size:15px}
+  button{appearance:none;border:0;border-radius:999px;padding:15px 34px;font:600 16px/1 inherit;
+    background:#e8703a;color:#fff;cursor:pointer}
+  button[disabled]{background:#4a3a31;color:#9c8d82}
+  .ghost{background:transparent;border:1px solid #4a3a31;color:#d8cec5;padding:12px 24px;font-size:14px}
+  .thumb{width:118px;height:118px;border-radius:12px;object-fit:cover;border:1px solid #3a2f28}
+  #hud{position:fixed;left:0;right:0;bottom:calc(22px + env(safe-area-inset-bottom));text-align:center;
+    z-index:9;pointer-events:none;opacity:0;transition:opacity .35s}
+  #hud.on{opacity:1}
+  #hud span{background:rgba(13,11,10,.72);padding:9px 17px;border-radius:999px;font-size:14px;color:#e9ded4}
+  #diag{font:12px/1.5 ui-monospace,monospace;color:#8d8176;max-width:23rem;text-align:left;
+    border:1px solid #30261f;border-radius:10px;padding:10px;white-space:pre-wrap;word-break:break-word}
+  .bad{color:#f0a07a}
+</style>
+</head>
+<body>
+<div id="ar"></div>
+
+<div class="panel" id="intro">
+  <img class="thumb" src="./target.png" alt="the code to point at">
+  <h1>Point at the spider code</h1>
+  <p>Have the code on screen or printed. Tap start, then aim your camera at it.</p>
+  <button id="go" disabled>Loading…</button>
+  <button class="ghost" id="pop">Open in its own tab</button>
+  <div id="urlbox" style="display:none">
+    <p style="font-size:13px;margin-bottom:8px">Popups are blocked here. Copy this address and paste it into Safari or Chrome:</p>
+    <div id="urltext" style="font:12px/1.5 ui-monospace,monospace;color:#e8703a;background:#1a120d;
+         border:1px solid #3a2a20;border-radius:8px;padding:10px;user-select:all;-webkit-user-select:all;
+         word-break:break-all;text-align:left"></div>
+    <button class="ghost" id="copy" style="margin-top:10px">Copy address</button>
+  </div>
+  <div id="diag">starting…</div>
+</div>
+
+<div id="hud"><span id="hudtext">Looking for the code…</span></div>
+
+<!-- classic script: runs even if everything after it fails, so the page can always explain itself -->
+<script>
+(function () {
+  var D = [];
+  function el(id){ return document.getElementById(id); }
+  function show(){ var d = el('diag'); if (d) d.innerHTML = D.join('<br>'); }
+  window.__diag = function (s, bad) { D.push(bad ? '<span class="bad">' + s + '</span>' : s); show(); };
+  window.onerror = function (m, src, line) {
+    window.__diag('script error: ' + m + ' @' + (src || '').split('/').pop() + ':' + line, true);
+  };
+  window.addEventListener('unhandledrejection', function (e) {
+    window.__diag('promise rejected: ' + ((e.reason && (e.reason.name + ' ' + e.reason.message)) || e.reason), true);
+  });
+
+  var framed = window.self !== window.top;
+  window.__framed = framed;
+  window.__diag('frame: ' + (framed ? 'yes (camera often blocked here)' : 'no, top level'));
+  window.__diag('secure: ' + window.isSecureContext + '   mediaDevices: ' + !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia));
+
+  function revealUrl() {
+    el('urltext').textContent = location.href;
+    el('urlbox').style.display = '';
+  }
+  el('pop').addEventListener('click', function () {
+    var w = null;
+    try { w = window.open(location.href, '_blank', 'noopener'); } catch (e) {}
+    // a sandboxed frame without allow-popups returns null (or throws); fall back to showing the address
+    if (!w) { revealUrl(); window.__diag('popup blocked by the frame — address shown above', true); }
+  });
+  el('copy').addEventListener('click', function () {
+    var t = location.href, btn = el('copy');
+    function done(ok){ btn.textContent = ok ? 'Copied' : 'Select the text above and copy'; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function(){done(true);}, function(){done(false);});
+    } else { done(false); }
+  });
+  if (framed) revealUrl();   // in a frame the address is needed either way, so show it up front
+})();
+</script>
+
+<script src="./arlib.js" onerror="window.__diag('arlib.js FAILED to load', true)"></script>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var intro = $('intro'), hud = $('hud'), hudtext = $('hudtext'), go = $('go');
+
+  if (!window.__AR) {
+    window.__diag('AR library missing — start disabled', true);
+    go.textContent = 'Unavailable';
+    return;
+  }
+  var THREE = window.__AR.THREE, MindARThree = window.__AR.MindARThree;
+  window.__diag('AR library loaded (three ' + THREE.REVISION + ')');
+  go.disabled = false; go.textContent = 'Start camera';
+
+  go.addEventListener('click', function () {
+    go.disabled = true; go.textContent = 'Starting…';
+    start().catch(function (e) {
+      window.__diag('start failed: ' + (e && e.name) + ' — ' + (e && e.message), true);
+      if (e && e.name === 'NotAllowedError') {
+        window.__diag(window.__framed
+          ? 'This frame is not allowed to use the camera. Tap "Open in its own tab".'
+          : 'Camera permission was refused. Allow it in site settings and reload.', true);
+      }
+      go.disabled = false; go.textContent = 'Try again';
+    });
+  });
+
+  async function start() {
+    var probe = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    probe.getTracks().forEach(function (t) { t.stop(); });
+    await new Promise(function (r) { setTimeout(r, 250); });
+    window.__diag('camera ok');
+
+    hud.classList.add('on'); hudtext.textContent = 'Loading target…';
+
+    var b64 = await (await fetch('./target.mind.txt')).text();
+    var raw = atob(b64.trim());
+    var bytes = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    var targetUrl = URL.createObjectURL(new Blob([bytes]));
+
+    var mindar = new MindARThree({
+      container: $('ar'), imageTargetSrc: targetUrl,
+      uiScanning: 'no', uiLoading: 'no', uiError: 'no',
+      filterMinCF: 0.0001, filterBeta: 0.005
+    });
+    var renderer = mindar.renderer, scene = mindar.scene, camera = mindar.camera;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+
+    function load(u) {
+      return new Promise(function (res, rej) {
+        new THREE.TextureLoader().load(u, function (t) { t.encoding = THREE.sRGBEncoding; res(t); }, undefined, rej);
+      });
+    }
+    var tex = await Promise.all([load('./plate.jpg'), load('./spider.png')]);
+    var anchor = mindar.addAnchor(0);
+
+    var plate = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: tex[0], transparent: true, opacity: 0 }));
+    plate.position.set(0, 0, 0.001);
+    var shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0 }));
+    shadow.position.set(0.012, -0.012, 0.004);
+    var bug = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: tex[1], transparent: true, opacity: 0 }));
+    anchor.group.add(plate, shadow, bug);
+
+    var found = false, t0 = 0;
+    anchor.onTargetFound = function () { found = true; t0 = performance.now(); hudtext.textContent = 'Hold steady'; };
+    anchor.onTargetLost = function () { found = false; hudtext.textContent = 'Looking for the code…'; };
+
+    await mindar.start();
+    intro.classList.add('hide');
+    hudtext.textContent = 'Looking for the code…';
+
+    renderer.setAnimationLoop(function () {
+      if (found) {
+        var age = (performance.now() - t0) / 1000;
+        var k = Math.min(1, age / 0.7), e = k * k * (3 - 2 * k);
+        plate.material.opacity = e; bug.material.opacity = e;
+        var lift = 0.11 * e, bob = Math.sin(age * 1.5) * 0.012 * e;
+        bug.position.set(0, bob * 0.6, lift + bob);
+        var s = 1 + (lift + bob) * 0.22;
+        bug.scale.set(s, s, 1);
+        bug.rotation.z = Math.sin(age * 0.8) * 0.012 * e;
+        shadow.material.opacity = 0.3 * e;
+        var ss = 1 - (lift + bob) * 0.5;
+        shadow.scale.set(ss, ss, 1);
+        if (age > 1.2 && hudtext.textContent === 'Hold steady') hudtext.textContent = 'Move around it';
+      }
+      renderer.render(scene, camera);
+    });
+  }
+})();
+</script>
+</body>
+</html>
